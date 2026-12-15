@@ -1,0 +1,48 @@
+# Runs on the EC2 server from /opt/spendly (this file, Caddyfile and .env live there).
+#   docker compose up -d        start / update
+#   docker compose logs -f app  follow the backend logs
+#
+# The backend image is not pulled from a registry: GitHub Actions copies it to the server
+# and runs `docker load` (see .github/workflows/deploy.yml).
+
+services:
+  app:
+    image: spendly-backend:latest
+    env_file: .env
+    restart: unless-stopped
+    # No "ports:": 8080 is reachable only from caddy on the internal network, never from the internet.
+    expose:
+      - "8080"
+    # Hard cap so the JVM can't starve the 1 GB server; the heap is 60% of this (Dockerfile).
+    mem_limit: 700m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates survive restarts (Let's Encrypt rate-limits re-issuing).
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:
