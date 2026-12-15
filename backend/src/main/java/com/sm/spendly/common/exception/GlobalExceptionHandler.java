@@ -23,6 +23,7 @@ import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -140,7 +141,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		if (ex instanceof HttpMessageNotReadableException) {
 			return ErrorCode.MALFORMED_REQUEST;
 		}
-		if (ex instanceof TypeMismatchException || ex instanceof MissingServletRequestParameterException) {
+		if (ex instanceof TypeMismatchException || ex instanceof MissingServletRequestParameterException
+				|| ex instanceof MissingRequestHeaderException) {
 			return ErrorCode.INVALID_PARAMETER;
 		}
 		if (ex instanceof NoResourceFoundException) {
@@ -185,6 +187,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		if (ex instanceof MissingServletRequestParameterException mpe) {
 			return Optional.of(mpe.getParameterName());
 		}
+		if (ex instanceof MissingRequestHeaderException mhe) {
+			return Optional.of(mhe.getHeaderName());
+		}
 		return Optional.empty();
 	}
 
@@ -199,10 +204,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 				.toList();
 		}
 		if (ex instanceof HandlerMethodValidationException hmve) {
-			// Constraints on @PathVariable / @RequestParam: the "field" is the parameter name.
+			// Constraints on @PathVariable / @RequestParam / @RequestHeader: the "field" is the
+			// parameter name. When a method has such a constraint, Spring validates the @Valid
+			// body in the same pass; its errors are FieldErrors, so keep their own field name.
 			return hmve.getParameterValidationResults().stream()
 				.flatMap(result -> result.getResolvableErrors().stream()
-					.map(error -> new ValidationError(result.getMethodParameter().getParameterName(),
+					.map(error -> new ValidationError(
+							error instanceof FieldError fe ? fe.getField()
+									: result.getMethodParameter().getParameterName(),
 							error.getDefaultMessage())))
 				.sorted(BY_FIELD)
 				.toList();

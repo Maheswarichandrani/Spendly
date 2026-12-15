@@ -141,9 +141,11 @@ public class AccountController {
 	@DeleteMapping("/{id}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	@Operation(summary = "Delete an account",
-			description = "Permanent. Once transactions exist (next step), accounts with history can only be archived.")
+			description = "Permanent, and only for an account without transactions. One with history can only be archived.")
 	@ApiResponse(responseCode = "204", description = "Deleted")
 	@ApiResponse(responseCode = "404", description = "`ACCOUNT_NOT_FOUND`",
+			content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ApiProblem.class)))
+	@ApiResponse(responseCode = "409", description = "`ACCOUNT_HAS_TRANSACTIONS`: archive it instead",
 			content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ApiProblem.class)))
 	public void delete(@PathVariable UUID id) {
 		accountService.delete(currentUser.id(), id);
