@@ -6,7 +6,9 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.SortedMap;
 import java.util.UUID;
 
@@ -27,9 +29,12 @@ import com.sm.spendly.common.exception.ErrorCode;
 import com.sm.spendly.common.exception.NotFoundException;
 import com.sm.spendly.common.persistence.ConstraintNames;
 import com.sm.spendly.common.web.CursorPage;
+import com.sm.spendly.transaction.dto.CategoryTotal;
 import com.sm.spendly.transaction.dto.CreateTransactionRequest;
+import com.sm.spendly.transaction.dto.KindTotal;
 import com.sm.spendly.transaction.dto.TransactionFilter;
 import com.sm.spendly.transaction.dto.TransactionResponse;
+import com.sm.spendly.transaction.dto.TrendTotal;
 import com.sm.spendly.transaction.dto.UpdateTransactionRequest;
 import com.sm.spendly.transaction.entity.Transaction;
 import com.sm.spendly.transaction.entity.TransactionKind;
@@ -206,6 +211,39 @@ public class TransactionService {
 			nextCursor = new TransactionCursor(last.getOccurredAt(), last.getId()).encode();
 		}
 		return new CursorPage<>(mapper.toResponses(rows), nextCursor);
+	}
+
+	// ------------------------------------------------------------------ reports
+	// Read-only aggregates for the report feature, which must not use this repository itself.
+	// All of them count only TransactionKind.REPORTABLE (income and expense).
+
+	/** INCOME and EXPENSE totals in [from, to). Both keys are always present (0 when none). */
+	@Transactional(readOnly = true)
+	public Map<TransactionKind, BigDecimal> reportTotals(UUID userId, Instant from, Instant to) {
+		Map<TransactionKind, BigDecimal> totals = new EnumMap<>(TransactionKind.class);
+		TransactionKind.REPORTABLE.forEach(kind -> totals.put(kind, BigDecimal.ZERO));
+		for (KindTotal row : repository.totalsByKind(userId, TransactionKind.REPORTABLE, from, to)) {
+			totals.put(row.kind(), row.total());
+		}
+		return totals;
+	}
+
+	/** Totals per category and kind in [from, to), largest first. */
+	@Transactional(readOnly = true)
+	public List<CategoryTotal> reportByCategory(UUID userId, Instant from, Instant to) {
+		return repository.totalsByCategory(userId, TransactionKind.REPORTABLE, from, to);
+	}
+
+	/**
+	 * Totals per bucket and kind; buckets are days or months in {@code zone}. Only buckets
+	 * with transactions are returned; the caller fills the gaps.
+	 */
+	@Transactional(readOnly = true)
+	public List<TrendTotal> reportTrend(UUID userId, Instant from, Instant to, boolean monthly, ZoneId zone) {
+		List<String> kinds = TransactionKind.REPORTABLE.stream().map(Enum::name).toList();
+		return repository.trend(userId, kinds, from, to, monthly ? "month" : "day", zone.getId()).stream()
+			.map(row -> new TrendTotal(row.getBucket(), TransactionKind.valueOf(row.getKind()), row.getTotal()))
+			.toList();
 	}
 
 	// --------------------------------------------------------------------- edit
