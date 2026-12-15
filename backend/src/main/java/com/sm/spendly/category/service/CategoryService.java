@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,7 @@ import com.sm.spendly.category.dto.ReorderCategoriesRequest;
 import com.sm.spendly.category.dto.UpdateCategoryRequest;
 import com.sm.spendly.category.entity.Category;
 import com.sm.spendly.category.entity.CategoryKind;
+import com.sm.spendly.category.event.CategoryReplacedEvent;
 import com.sm.spendly.category.mapper.CategoryMapper;
 import com.sm.spendly.category.repository.CategoryRepository;
 import com.sm.spendly.common.exception.BusinessRuleException;
@@ -49,14 +51,21 @@ public class CategoryService {
 
 	private static final String NAME_TAKEN_DETAIL = "You already have a category with this name.";
 
+	/** The foreign key from transactions (V7) that stops a used category being deleted. */
+	private static final String TRANSACTION_FK = "transactions_category_fk";
+
 	private final CategoryRepository repository;
 
 	// The generated CategoryMapperImpl, injected like any other bean.
 	private final CategoryMapper mapper;
 
-	public CategoryService(CategoryRepository repository, CategoryMapper mapper) {
+	// Spring's event bus. publishEvent calls every matching @EventListener right away.
+	private final ApplicationEventPublisher events;
+
+	public CategoryService(CategoryRepository repository, CategoryMapper mapper, ApplicationEventPublisher events) {
 		this.repository = repository;
 		this.mapper = mapper;
+		this.events = events;
 	}
 
 	/**
@@ -192,21 +201,38 @@ public class CategoryService {
 	}
 
 	/**
-	 * Deletes a category. {@code replaceWithId} names where its transactions should move.
-	 * Categories are never left "orphaned" (AGENTS.md section 7).
+	 * Deletes a category. Transactions are never left without one (AGENTS.md section 7):
+	 * <ul>
+	 * <li>with {@code replaceWithId}: a CategoryReplacedEvent moves every transaction to the
+	 * replacement first, in this same transaction, then the row is deleted;</li>
+	 * <li>without it: the delete only succeeds if nothing uses the category. Otherwise the
+	 * foreign key from transactions rejects it and the app gets 409 CATEGORY_IN_USE.</li>
+	 * </ul>
 	 *
-	 * <p>Step 011 adds the transactions: then a category that is in use needs a replacement
-	 * (409 CATEGORY_IN_USE without one), and its transactions are moved in this same
-	 * transaction before the delete. Today no category is in use yet, but the replacement is
-	 * already checked so the API stays the same.
+	 * <p>Why an event and not a call to the transaction service? That service already
+	 * depends on this one (requireActiveCategory). A call back would make a dependency cycle,
+	 * which Spring refuses at startup. The event lets this class announce without knowing
+	 * who listens.
 	 */
 	@Transactional
 	public void delete(UUID userId, UUID categoryId, UUID replaceWithId) {
 		Category category = load(userId, categoryId);
 		if (replaceWithId != null) {
 			requireValidReplacement(userId, category, replaceWithId);
+			events.publishEvent(new CategoryReplacedEvent(userId, categoryId, replaceWithId));
 		}
 		repository.delete(category);
+		try {
+			repository.flush();
+		}
+		catch (DataIntegrityViolationException ex) {
+			if (TRANSACTION_FK.equals(ConstraintNames.of(ex))) {
+				log.info("Category delete blocked by transactions userId={} categoryId={}", userId, categoryId);
+				throw new ConflictException(ErrorCode.CATEGORY_IN_USE,
+						"This category has transactions. Choose a category to move them to, or archive it.");
+			}
+			throw ex;
+		}
 		log.info("Category deleted userId={} categoryId={} replacedBy={}", userId, categoryId, replaceWithId);
 	}
 

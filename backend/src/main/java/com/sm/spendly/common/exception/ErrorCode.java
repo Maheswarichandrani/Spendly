@@ -46,6 +46,7 @@ public enum ErrorCode {
 	ACCOUNT_LIMIT_REACHED(HttpStatus.UNPROCESSABLE_CONTENT, "Account limit reached"),
 	ACCOUNT_ARCHIVED(HttpStatus.UNPROCESSABLE_CONTENT, "Account archived"),
 	CREDIT_CARD_FIELDS_ONLY(HttpStatus.UNPROCESSABLE_CONTENT, "Credit card fields only"),
+	ACCOUNT_HAS_TRANSACTIONS(HttpStatus.CONFLICT, "Account has transactions"),
 
 	// Categories
 	CATEGORY_NOT_FOUND(HttpStatus.NOT_FOUND, "Category not found"),
@@ -55,6 +56,14 @@ public enum ErrorCode {
 	CATEGORY_ARCHIVED(HttpStatus.UNPROCESSABLE_CONTENT, "Category archived"),
 	CATEGORY_KIND_MISMATCH(HttpStatus.UNPROCESSABLE_CONTENT, "Category kind mismatch"),
 	INVALID_REPLACEMENT_CATEGORY(HttpStatus.UNPROCESSABLE_CONTENT, "Invalid replacement category"),
+
+	// Transactions
+	TRANSACTION_NOT_FOUND(HttpStatus.NOT_FOUND, "Transaction not found"),
+	CATEGORY_REQUIRED(HttpStatus.UNPROCESSABLE_CONTENT, "Category required"),
+	TRANSFER_FIELDS_INVALID(HttpStatus.UNPROCESSABLE_CONTENT, "Transfer fields invalid"),
+	TRANSFER_SAME_ACCOUNT(HttpStatus.UNPROCESSABLE_CONTENT, "Transfer to the same account"),
+	IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency key reused"),
+	IDEMPOTENCY_REQUEST_IN_PROGRESS(HttpStatus.CONFLICT, "Idempotent request in progress"),
 
 	// Server side
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");

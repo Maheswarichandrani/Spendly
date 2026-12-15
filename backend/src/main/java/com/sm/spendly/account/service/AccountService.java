@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedMap;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -54,6 +55,10 @@ public class AccountService {
 	private static final String NAME_UNIQUE_INDEX = "accounts_user_name_active_key";
 
 	private static final String NAME_TAKEN_DETAIL = "You already have an account with this name.";
+
+	/** The foreign keys from transactions (V7) that stop an account with history being deleted. */
+	private static final Set<String> TRANSACTION_FKS = Set.of("transactions_account_fk",
+			"transactions_destination_account_fk");
 
 	private final AccountRepository repository;
 
@@ -211,13 +216,50 @@ public class AccountService {
 	}
 
 	/**
-	 * Hard delete. Allowed while an account has no history. From step 011 (transactions)
-	 * an account with transactions can only be archived.
+	 * Hard delete, only while the account has no transactions (deleted ones count too, until
+	 * they are purged). Otherwise 409: archive it instead, so history keeps its account.
+	 *
+	 * <p>The check is the foreign key from transactions, not a query here: the account
+	 * feature doesn't read the transaction table, and the database can't be raced. flush()
+	 * sends the DELETE now, inside our try, instead of at commit.
 	 */
 	@Transactional
 	public void delete(UUID userId, UUID accountId) {
 		repository.delete(load(userId, accountId));
+		try {
+			repository.flush();
+		}
+		catch (DataIntegrityViolationException ex) {
+			if (TRANSACTION_FKS.contains(ConstraintNames.of(ex))) {
+				log.info("Account delete blocked by transactions userId={} accountId={}", userId, accountId);
+				throw new ConflictException(ErrorCode.ACCOUNT_HAS_TRANSACTIONS,
+						"This account has transactions. Archive it instead.");
+			}
+			throw ex;
+		}
 		log.info("Account deleted userId={} accountId={}", userId, accountId);
+	}
+
+	/**
+	 * Moves balances for a money movement. Called by the transaction feature <b>inside its
+	 * transaction</b> (propagation REQUIRED: this joins it), so the transaction row and the
+	 * balances commit together or not at all.
+	 *
+	 * <p>The map is sorted by account id and applied in that order. Each adjustBalance locks
+	 * its account row until commit; two requests that touch the same accounts lock them in
+	 * the same order, so neither can wait for the other forever (no deadlock).
+	 *
+	 * <p>Ownership was checked by the caller; a 0 row count here means a bug, not a user error.
+	 */
+	@Transactional
+	public void applyBalanceChanges(UUID userId, SortedMap<UUID, BigDecimal> deltas) {
+		Instant now = Instant.now();
+		deltas.forEach((accountId, delta) -> {
+			if (repository.adjustBalance(accountId, userId, delta, now) != 1) {
+				throw new IllegalStateException("Balance change for an account that isn't the user's: " + accountId);
+			}
+		});
+		log.debug("Balances adjusted userId={} accountIds={}", userId, deltas.keySet());
 	}
 
 	/**
