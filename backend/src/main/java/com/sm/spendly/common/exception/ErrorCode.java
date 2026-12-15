@@ -65,6 +65,9 @@ public enum ErrorCode {
 	IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency key reused"),
 	IDEMPOTENCY_REQUEST_IN_PROGRESS(HttpStatus.CONFLICT, "Idempotent request in progress"),
 
+	// Reports
+	INVALID_PERIOD(HttpStatus.BAD_REQUEST, "Invalid period"),
+
 	// Server side
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 
