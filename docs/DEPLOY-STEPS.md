@@ -18,7 +18,7 @@
 ## Part 1. AWS budget (5 min)
 
 - [ ] Sign in at https://console.aws.amazon.com
-- [ ] Region menu (top right) → **Asia Pacific (Mumbai) ap-south-1**
+- [ ] Region menu (top right) → **US East (Ohio) us-east-2** (same region as Neon: every DB query stays inside the region)
 - [ ] Search **Billing and Cost Management** → **Budgets** → **Create budget**
 - [ ] Template **Zero spend budget** → your email → **Create**
 - [ ] **Billing → Free tier**: check your account has free tier or credits. If neither, stop and tell Claude.

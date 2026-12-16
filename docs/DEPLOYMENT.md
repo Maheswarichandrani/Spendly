@@ -20,7 +20,7 @@ GitHub push to main ─▶ Actions: tests ▶ docker build ▶ copy to EC2 ▶ d
 | Budget alert | AWS Billing | free |
 | `dev` branch (production emptied) | Neon | free plan |
 | `<name>.duckdns.org` | DuckDNS | free |
-| 1 instance, 30 GB disk, 1 Elastic IP | AWS EC2, Mumbai | free tier (see step 1) |
+| 1 instance, 30 GB disk, 1 Elastic IP | AWS EC2, Ohio us-east-2 | free tier (see step 1) |
 | 5 secrets | GitHub repo | free |
 
 ---
@@ -28,7 +28,7 @@ GitHub push to main ─▶ Actions: tests ▶ docker build ▶ copy to EC2 ▶ d
 ## 1. AWS: account, region, a $0 budget alarm (do this first)
 
 1. Sign in at https://console.aws.amazon.com.
-2. Top right region menu → **Asia Pacific (Mumbai) ap-south-1**.
+2. Top right region menu → **US East (Ohio) us-east-2** (same region as Neon: every DB query stays inside the region).
 3. Search **Billing and Cost Management** → **Budgets** → **Create budget** → template
    **Zero spend budget** → your email → **Create**. AWS now emails you the moment anything costs money.
 4. Open **Billing → Free tier** (or "Credits") and read what your account includes. Accounts differ:
