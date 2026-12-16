@@ -9,7 +9,8 @@ redeploys automatically.
 
 ```
 Flutter app ─HTTPS─▶ EC2 (Ubuntu, 1 GB + 2 GB swap) ─▶ caddy :443 ─▶ app :8080 ─TLS─▶ Neon "prod"
-GitHub push to main ─▶ Actions: tests ▶ docker build ▶ copy to EC2 ▶ restart ▶ health check
+GitHub push to main ─▶ Actions: tests ▶ docker build ▶ copy to EC2 ▶ deploy.sh ▶ public health check
+                                                     deploy.sh: restart ▶ wait healthy ▶ else roll back
 ```
 
 | You will create | Where | Cost |
@@ -18,7 +19,7 @@ GitHub push to main ─▶ Actions: tests ▶ docker build ▶ copy to EC2 ▶ r
 | `prod` branch | Neon | free plan |
 | `<name>.duckdns.org` | DuckDNS | free |
 | 1 instance, 30 GB disk, 1 Elastic IP | AWS EC2, Mumbai | free tier (see step 1) |
-| 4 secrets | GitHub repo | free |
+| 5 secrets | GitHub repo | free |
 
 ---
 
@@ -220,7 +221,19 @@ echo '<PASTE THE .pub LINE HERE>' >> ~/.ssh/authorized_keys
 
 Test from your PC: `ssh -i $HOME\.ssh\spendly-deploy ubuntu@<ELASTIC_IP> "echo ok"` → `ok`.
 
-### 7.3 Add the repository secrets
+### 7.3 Pin the server's identity (server)
+
+The workflow only talks to a server whose host key it already knows, so nobody who hijacks the IP
+can receive the image. Make the line **on the server** (you trust it: you're logged in with your own key):
+
+```bash
+# server
+echo "<ELASTIC_IP> $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
+```
+
+Output looks like `13.234.x.x ssh-ed25519 AAAAC3Nza...`. Copy the whole line for `EC2_KNOWN_HOSTS` below.
+
+### 7.4 Add the repository secrets
 
 GitHub → repo **Spendly** → **Settings → Secrets and variables → Actions → New repository secret**:
 
@@ -230,15 +243,21 @@ GitHub → repo **Spendly** → **Settings → Secrets and variables → Actions
 | `EC2_USER` | `ubuntu` |
 | `EC2_SSH_KEY` | whole content of `spendly-deploy` (the file **without** `.pub`): `Get-Content -Raw $HOME\.ssh\spendly-deploy \| Set-Clipboard`, then paste |
 | `DEPLOY_DOMAIN` | `<name>.duckdns.org` |
+| `EC2_KNOWN_HOSTS` | the line from 7.3 |
+
+Check from your PC: `gh secret list` shows 5 names.
 
 ---
 
 ## 8. First deploy
 
-1. Merge the **dashboard** PR, then the **deployment** PR into `main`.
-2. GitHub → **Actions** → workflow **Deploy** starts by itself:
-   `test` (~5 min, all tests) → `deploy` (build image, copy, restart, wait for health).
-3. When it's green, the log ends with `Healthy after N s`.
+1. GitHub → **Actions** → **Deploy** → **Run workflow** (branch `main`). After that, every merge to
+   `main` starts it by itself.
+2. `test` (~5 min, all tests) → `deploy` (build image, copy, `deploy.sh`, public health check).
+3. When it's green, the log shows `[deploy] healthy after N s` and `[deploy] deployed <sha>`.
+
+If the new version doesn't become healthy within 5 minutes, `deploy.sh` prints the app's last 100
+log lines, switches back to the previous version, and the job ends red (GitHub emails you).
 
 On the first start, Flyway creates every table in the Neon `prod` branch (V1–V7).
 Later deploys: every merge to `main`. Manual re-run: Actions → Deploy → **Run workflow**.
@@ -277,7 +296,9 @@ OpenAPI:  https://<name>.duckdns.org/v3/api-docs
 | HTTPS / certificate logs | `docker compose logs caddy` |
 | Restart backend | `docker compose restart app` |
 | After editing `.env` | `docker compose up -d` (recreates the app with the new values) |
-| **Roll back** to the previous version | `docker tag spendly-backend:previous spendly-backend:latest && docker compose up -d` |
+| What version is running? | `cat .deployed-sha` (the commit; compare on GitHub) |
+| **Roll back** to the previous version | `bash deploy.sh --rollback` |
+| Roll back further | Actions → Deploy → **Run workflow** from an older commit's branch/tag, or re-run an old successful run |
 | Memory | `free -h` and `docker stats --no-stream` |
 | Disk | `df -h /` and `docker system df` |
 | OS security updates | Ubuntu installs them automatically (`unattended-upgrades`); reboot monthly: `sudo reboot` (containers restart by themselves) |
@@ -288,6 +309,10 @@ OpenAPI:  https://<name>.duckdns.org/v3/api-docs
 |---|---|---|
 | Deploy job: `Permission denied (publickey)` | `EC2_SSH_KEY` incomplete, or .pub not in `authorized_keys` | Re-paste the whole private key (including the BEGIN/END lines); repeat 7.2 |
 | Deploy job: `/opt/spendly/.env is missing` | Step 6 skipped | Do step 6 |
+| Deploy job: `Host key verification failed` | `EC2_KNOWN_HOSTS` wrong, or the server was rebuilt (new host key) | Repeat step 7.3, update the secret |
+| `[deploy] rolling back to previous`, then `rollback healthy` | New code can't start | Read the 100 log lines above it in the job; fix the code; merge again |
+| `rollback is ALSO unhealthy` | `.env` or Neon problem, not the code | `docker compose logs --tail=200 app` on the server |
+| `no previous image to roll back to` | First deploy failed | Fix the cause from the logs, re-run the workflow |
 | `Not healthy after 5 minutes` | App failed to start | `docker compose logs --tail=200 app`: look for `APPLICATION FAILED TO START` and the line under it |
 | Log: `password authentication failed` | Wrong `DB_USERNAME`/`DB_PASSWORD` | Fix `.env`, `docker compose up -d` |
 | Log: `prepared statement "S_1" already exists` | `prepareThreshold=0` missing on `DB_URL` | Add it |
@@ -303,5 +328,6 @@ OpenAPI:  https://<name>.duckdns.org/v3/api-docs
 - [ ] Port 8080 is **not** in the security group
 - [ ] `.env` is `-rw-------` (`ls -l /opt/spendly/.env`)
 - [ ] Prod JWT key generated on the server, not copied from dev
+- [ ] `EC2_KNOWN_HOSTS` was made on the server (7.3), not with `ssh-keyscan`
 - [ ] `spendly-admin.pem` and `spendly-deploy` stay in `~/.ssh` on your PC; never in the repo
 - [ ] Swagger is public by choice; to hide it, set `springdoc.api-docs.enabled=false` and `springdoc.swagger-ui.enabled=false` in `application-prod.properties`

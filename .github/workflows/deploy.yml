@@ -1,10 +1,13 @@
 # On every push to main (and on demand): test, build the image, copy it to EC2, restart, verify.
+# deploy/deploy.sh (on the server) rolls back to the previous image if the new one isn't healthy.
 #
 # Needs these repository secrets (Settings -> Secrets and variables -> Actions):
 #   EC2_HOST       the Elastic IP or DuckDNS name of the server
 #   EC2_USER       ubuntu
 #   EC2_SSH_KEY    private half of the deploy-only SSH key (docs/DEPLOYMENT.md step 7)
 #   DEPLOY_DOMAIN  e.g. spendly-api.duckdns.org (for the final health check)
+#   EC2_KNOWN_HOSTS  "<ip> ssh-ed25519 AAAA..." made on the server (docs/DEPLOYMENT.md step 7.3);
+#                    pins the server's identity so the image is never sent to an impostor
 # Application secrets (DB, JWT) are NOT here: they live only in /opt/spendly/.env on the server.
 name: Deploy
 
@@ -46,63 +49,61 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Tagged with the commit, not :latest, so loading it on the server never replaces the running tag.
       - name: Build image
-        run: docker build -t spendly-backend:latest backend/
+        run: docker build -t "spendly-backend:$GITHUB_SHA" backend/
 
       - name: Save image
-        run: docker save spendly-backend:latest | gzip > spendly-backend.tar.gz
+        run: docker save "spendly-backend:$GITHUB_SHA" | gzip > spendly-backend.tar.gz
 
       - name: Set up SSH
         env:
           EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
         run: |
           if [ -z "$EC2_HOST" ] || [ -z "$EC2_SSH_KEY" ]; then
             echo "::error::EC2_HOST or EC2_SSH_KEY secret is empty. Do docs/DEPLOYMENT.md steps 4-7, then re-run."
             exit 1
           fi
+          if [ -z "$EC2_KNOWN_HOSTS" ]; then
+            echo "::error::EC2_KNOWN_HOSTS secret is empty. Do docs/DEPLOYMENT.md step 7.3, then re-run."
+            exit 1
+          fi
           mkdir -p ~/.ssh
           printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+          # Trust only the pinned key; no ssh-keyscan (that would trust whoever answers at the IP).
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          printf 'Host *\n  IdentityFile ~/.ssh/deploy_key\n  StrictHostKeyChecking yes\n' > ~/.ssh/config
 
       - name: Copy image and server files
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
         run: |
-          scp -i ~/.ssh/deploy_key spendly-backend.tar.gz deploy/docker-compose.yml deploy/Caddyfile \
+          scp spendly-backend.tar.gz deploy/deploy.sh deploy/docker-compose.yml deploy/Caddyfile \
             "$EC2_USER@$EC2_HOST:/opt/spendly/"
 
-      - name: Load and restart
+      # deploy.sh waits for the container to be healthy and rolls back by itself if it isn't.
+      - name: Deploy (rolls back on failure)
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
-        run: |
-          ssh -i ~/.ssh/deploy_key "$EC2_USER@$EC2_HOST" 'bash -s' <<'REMOTE'
-          set -euo pipefail
-          cd /opt/spendly
-          test -f .env || { echo "/opt/spendly/.env is missing (docs/DEPLOYMENT.md step 6)"; exit 1; }
-          # Keep the running image as :previous for a one-command rollback.
-          docker image inspect spendly-backend:latest >/dev/null 2>&1 \
-            && docker tag spendly-backend:latest spendly-backend:previous || true
-          gunzip -c spendly-backend.tar.gz | docker load
-          rm spendly-backend.tar.gz
-          docker compose up -d --remove-orphans
-          docker image prune -f
-          REMOTE
+        run: ssh "$EC2_USER@$EC2_HOST" "bash /opt/spendly/deploy.sh $GITHUB_SHA"
 
-      - name: Wait until healthy
+      # The server already saw the container healthy; this proves Caddy, HTTPS and DNS work too.
+      - name: Public health check
         env:
           DEPLOY_DOMAIN: ${{ secrets.DEPLOY_DOMAIN }}
         run: |
-          # A 1 GB server needs about a minute to start Spring Boot; Neon may also be waking up.
-          for i in $(seq 1 30); do
+          for i in $(seq 1 12); do
             if curl -fsS "https://$DEPLOY_DOMAIN/actuator/health" | grep -q '"status":"UP"'; then
               echo "Healthy after $((i * 10)) s"
               exit 0
             fi
             sleep 10
           done
-          echo "Not healthy after 5 minutes. On the server: cd /opt/spendly && docker compose logs --tail=200 app"
+          echo "App is healthy on the server but https://$DEPLOY_DOMAIN does not answer. On the server: cd /opt/spendly && docker compose logs --tail=100 caddy"
           exit 1
