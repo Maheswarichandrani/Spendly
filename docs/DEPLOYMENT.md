@@ -1,5 +1,7 @@
 # Deploying Spendly to AWS EC2 (free tier)
 
+> Short tick-box version: [DEPLOY-STEPS.md](DEPLOY-STEPS.md). This file has the reasons and troubleshooting.
+>
 > Open in VS Code: `Ctrl+Shift+V`. Do the steps **in order**. Commands in `PowerShell` blocks run on
 > your Windows PC; `server` blocks run on the EC2 server after you SSH in.
 > Replace everything in `<angle brackets>`.
@@ -8,7 +10,7 @@
 redeploys automatically.
 
 ```
-Flutter app ─HTTPS─▶ EC2 (Ubuntu, 1 GB + 2 GB swap) ─▶ caddy :443 ─▶ app :8080 ─TLS─▶ Neon "prod"
+Flutter app ─HTTPS─▶ EC2 (Ubuntu, 1 GB + 2 GB swap) ─▶ caddy :443 ─▶ app :8080 ─TLS─▶ Neon "production"
 GitHub push to main ─▶ Actions: tests ▶ docker build ▶ copy to EC2 ▶ deploy.sh ▶ public health check
                                                      deploy.sh: restart ▶ wait healthy ▶ else roll back
 ```
@@ -16,7 +18,7 @@ GitHub push to main ─▶ Actions: tests ▶ docker build ▶ copy to EC2 ▶ d
 | You will create | Where | Cost |
 |---|---|---|
 | Budget alert | AWS Billing | free |
-| `prod` branch | Neon | free plan |
+| `dev` branch (production emptied) | Neon | free plan |
 | `<name>.duckdns.org` | DuckDNS | free |
 | 1 instance, 30 GB disk, 1 Elastic IP | AWS EC2, Mumbai | free tier (see step 1) |
 | 5 secrets | GitHub repo | free |
@@ -39,26 +41,27 @@ GitHub push to main ─▶ Actions: tests ▶ docker build ▶ copy to EC2 ▶ d
 
 ---
 
-## 2. Neon: a separate `prod` database branch
+## 2. Neon: `dev` for your PC, `production` for the server
 
-1. https://console.neon.tech → your project → **Branches** → **New branch**.
-   Name `prod`, parent `main`. Create.
-2. A new branch starts as a **copy of dev data** (test users, transactions). Empty it so Flyway
-   builds a clean schema on first deploy. Open **SQL Editor**, and in the branch dropdown at the top
-   select **prod** (double-check: it must say `prod`). Run:
+Your project's default branch is `production`, and until now it held your **test** data.
+Copy that to a new `dev` branch for your PC, then empty `production` for real users.
+
+1. https://console.neon.tech → your project → **Branches** → **New branch**: name `dev`, parent `production`.
+2. **Connect** → branch **dev** → put its pooled and direct strings into `backend/.env` on your PC
+   (`DB_URL`, `DB_MIGRATION_URL`, `DB_USERNAME`, `DB_PASSWORD`; format in step 6.1).
+   Run the app locally and log in with your test user. Don't continue until that works.
+3. **SQL Editor** → branch dropdown → **production** (double-check). Run:
 
    ```sql
    DROP SCHEMA public CASCADE;
    CREATE SCHEMA public;
    ```
 
-   > ⚠ Only on the **prod** branch. On your dev branch this deletes all your dev data.
+   > ⚠ Only on **production**, and only after step 2 works: until then it's the only copy of your test data.
 
-3. **Connect** (dashboard) → branch **prod** → copy two connection strings:
-   - **Pooled connection** ON → host contains `-pooler` → this becomes `DB_URL`
+4. **Connect** → branch **production** → copy two connection strings for the server (step 6):
+   - **Pooled connection** ON → host contains `-pooler` → `DB_URL`
    - **Pooled connection** OFF → direct host → `DB_MIGRATION_URL`
-
-   Each looks like `postgresql://USER:PASSWORD@HOST/DB?sslmode=require&...`. You'll split it in step 6.
 
 ---
 
@@ -259,7 +262,7 @@ Check from your PC: `gh secret list` shows 5 names.
 If the new version doesn't become healthy within 5 minutes, `deploy.sh` prints the app's last 100
 log lines, switches back to the previous version, and the job ends red (GitHub emails you).
 
-On the first start, Flyway creates every table in the Neon `prod` branch (V1–V7).
+On the first start, Flyway creates every table in the Neon `production` branch (V1–V7).
 Later deploys: every merge to `main`. Manual re-run: Actions → Deploy → **Run workflow**.
 
 ---
@@ -316,7 +319,7 @@ OpenAPI:  https://<name>.duckdns.org/v3/api-docs
 | `Not healthy after 5 minutes` | App failed to start | `docker compose logs --tail=200 app`: look for `APPLICATION FAILED TO START` and the line under it |
 | Log: `password authentication failed` | Wrong `DB_USERNAME`/`DB_PASSWORD` | Fix `.env`, `docker compose up -d` |
 | Log: `prepared statement "S_1" already exists` | `prepareThreshold=0` missing on `DB_URL` | Add it |
-| Log: Flyway `Found non-empty schema(s) "public" but no schema history table` | Step 2.2 skipped (dev data copied) | Run the `DROP SCHEMA` on **prod**, redeploy |
+| Log: Flyway `Found non-empty schema(s) "public" but no schema history table` | Step 2.3 skipped (test data still there) | Run the `DROP SCHEMA` on **production**, redeploy |
 | Browser: certificate error / Caddy log `challenge failed` | DuckDNS IP wrong, or 80/443 closed | Check step 4.3 and the security group |
 | `curl` hangs | Security group missing 443 | Add it |
 | Container restarts, `OOMKilled` in `docker inspect` | Memory | `free -h` (swap on?); lower heap: `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=50 ...` in `.env` |
