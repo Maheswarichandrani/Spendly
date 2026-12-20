@@ -28,6 +28,20 @@ public final class Money {
 		return stripped.scale() < 2 ? stripped.setScale(2) : stripped;
 	}
 
+	/**
+	 * A positive amount that fits NUMERIC(19,4): more than 0, at most 4 decimals and 15
+	 * digits before the point. "250.5000" is fine (trailing zeros don't count).
+	 */
+	public static boolean isValidPositiveAmount(BigDecimal value) {
+		if (value == null || value.signum() <= 0) {
+			return false;
+		}
+		BigDecimal stripped = value.stripTrailingZeros();
+		int fraction = Math.max(stripped.scale(), 0);
+		int integer = stripped.precision() - stripped.scale();
+		return fraction <= FRACTION_DIGITS && integer <= INTEGER_DIGITS;
+	}
+
 	/** Comparisons must use compareTo: new BigDecimal("2.0").equals(new BigDecimal("2.00")) is false. */
 	public static boolean isZero(BigDecimal value) {
 		return value.compareTo(BigDecimal.ZERO) == 0;

@@ -1,10 +1,8 @@
 package com.sm.spendly.transaction.service;
 
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -28,7 +26,9 @@ import com.sm.spendly.common.exception.ConflictException;
 import com.sm.spendly.common.exception.ErrorCode;
 import com.sm.spendly.common.exception.NotFoundException;
 import com.sm.spendly.common.persistence.ConstraintNames;
+import com.sm.spendly.common.time.OccurredAtRules;
 import com.sm.spendly.common.web.CursorPage;
+import com.sm.spendly.common.web.InstantIdCursor;
 import com.sm.spendly.transaction.dto.CategoryTotal;
 import com.sm.spendly.transaction.dto.CreateTransactionRequest;
 import com.sm.spendly.transaction.dto.KindTotal;
@@ -60,11 +60,6 @@ import com.sm.spendly.user.service.UserService;
 public class TransactionService {
 
 	private static final Logger log = LoggerFactory.getLogger(TransactionService.class);
-
-	static final Instant EARLIEST = Instant.parse("2000-01-01T00:00:00Z");
-
-	/** Small clock differences and time zones ahead of UTC; real "future" items are recurring (later). */
-	static final Duration MAX_AHEAD = Duration.ofDays(1);
 
 	private static final String IDEMPOTENCY_INDEX = "transactions_user_idempotency_key";
 
@@ -196,8 +191,8 @@ public class TransactionService {
 			where.add(TransactionSpecs.noteContains(filter.q().strip()));
 		}
 		if (filter.cursor() != null) {
-			TransactionCursor cursor = TransactionCursor.decode(filter.cursor());
-			where.add(TransactionSpecs.after(cursor.occurredAt(), cursor.id()));
+			InstantIdCursor cursor = InstantIdCursor.decode(filter.cursor());
+			where.add(TransactionSpecs.after(cursor.at(), cursor.id()));
 		}
 
 		int limit = filter.limit();
@@ -208,7 +203,7 @@ public class TransactionService {
 		if (rows.size() > limit) {
 			rows = rows.subList(0, limit);
 			Transaction last = rows.get(limit - 1);
-			nextCursor = new TransactionCursor(last.getOccurredAt(), last.getId()).encode();
+			nextCursor = new InstantIdCursor(last.getOccurredAt(), last.getId()).encode();
 		}
 		return new CursorPage<>(mapper.toResponses(rows), nextCursor);
 	}
@@ -386,17 +381,8 @@ public class TransactionService {
 		}
 	}
 
-	/**
-	 * Bounds the date and cuts it to microseconds, the precision Postgres stores. Without
-	 * that, the value in memory (nanoseconds) would differ from the stored one and the list
-	 * cursor built from it would not match exactly.
-	 */
 	private static Instant checkedOccurredAt(Instant occurredAt) {
-		if (occurredAt.isBefore(EARLIEST) || occurredAt.isAfter(Instant.now().plus(MAX_AHEAD))) {
-			throw new BadRequestException(ErrorCode.VALIDATION_FAILED,
-					"occurredAt must be between 2000-01-01 and 1 day from now.");
-		}
-		return occurredAt.truncatedTo(ChronoUnit.MICROS);
+		return OccurredAtRules.checked(occurredAt);
 	}
 
 	private ZoneId userZone(UUID userId) {

@@ -68,6 +68,23 @@ public enum ErrorCode {
 	// Reports
 	INVALID_PERIOD(HttpStatus.BAD_REQUEST, "Invalid period"),
 
+	// Client-chosen ids (funds). An id the client sent already belongs to something else.
+	ID_CONFLICT(HttpStatus.CONFLICT, "Id conflict"),
+
+	// Funds
+	FUND_NOT_FOUND(HttpStatus.NOT_FOUND, "Fund not found"),
+	FUND_CLOSED(HttpStatus.UNPROCESSABLE_CONTENT, "Fund closed"),
+	FUND_LIMIT_REACHED(HttpStatus.UNPROCESSABLE_CONTENT, "Fund limit reached"),
+	CONTRIBUTOR_NOT_FOUND(HttpStatus.NOT_FOUND, "Contributor not found"),
+	CONTRIBUTOR_PHONE_TAKEN(HttpStatus.CONFLICT, "Contributor phone taken"),
+	CONTRIBUTOR_HAS_CONTRIBUTIONS(HttpStatus.CONFLICT, "Contributor has contributions"),
+	CONTRIBUTOR_LIMIT_REACHED(HttpStatus.UNPROCESSABLE_CONTENT, "Contributor limit reached"),
+	CONTRIBUTION_NOT_FOUND(HttpStatus.NOT_FOUND, "Contribution not found"),
+	SPEND_NOT_FOUND(HttpStatus.NOT_FOUND, "Spend not found"),
+	ENTRY_LIMIT_REACHED(HttpStatus.UNPROCESSABLE_CONTENT, "Entry limit reached"),
+	INVALID_PHONE(HttpStatus.BAD_REQUEST, "Invalid phone"),
+	AMOUNT_INVALID(HttpStatus.BAD_REQUEST, "Amount invalid"),
+
 	// Server side
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 

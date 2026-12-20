@@ -27,4 +27,18 @@ class MoneyTest {
 		assertThat(Money.isZero(new BigDecimal(value))).isTrue();
 	}
 
+
+	@org.junit.jupiter.api.Test
+	void isValidPositiveAmount_fitsNumeric19_4() {
+		assertThat(Money.isValidPositiveAmount(new BigDecimal("0.0001"))).isTrue();
+		assertThat(Money.isValidPositiveAmount(new BigDecimal("250.5000"))).isTrue();
+		assertThat(Money.isValidPositiveAmount(new BigDecimal("999999999999999.9999"))).isTrue();
+		assertThat(Money.isValidPositiveAmount(new BigDecimal("1E+3"))).isTrue();
+		assertThat(Money.isValidPositiveAmount(null)).isFalse();
+		assertThat(Money.isValidPositiveAmount(BigDecimal.ZERO)).isFalse();
+		assertThat(Money.isValidPositiveAmount(new BigDecimal("-1"))).isFalse();
+		assertThat(Money.isValidPositiveAmount(new BigDecimal("0.00001"))).isFalse();
+		assertThat(Money.isValidPositiveAmount(new BigDecimal("1000000000000000"))).isFalse();
+	}
+
 }
