@@ -11,10 +11,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.sm.spendly.common.exception.BadRequestException;
+import com.sm.spendly.common.web.InstantIdCursor;
 import com.sm.spendly.transaction.dto.CreateTransactionRequest;
 import com.sm.spendly.transaction.entity.TransactionKind;
 
-/** Plain unit tests for BalanceEffects, IdempotencyHash and TransactionCursor. No Spring. */
+/** Plain unit tests for BalanceEffects, IdempotencyHash and InstantIdCursor. No Spring. */
 class TransactionHelpersTest {
 
 	private static final UUID A = UUID.fromString("00000000-0000-0000-0000-00000000000a");
@@ -65,19 +66,19 @@ class TransactionHelpersTest {
 		assertThat(IdempotencyHash.of(request("250", null))).isNotEqualTo(base);
 	}
 
-	// --------------------------------------------------------- TransactionCursor
+	// --------------------------------------------------------- InstantIdCursor
 
 	@Test
 	void cursor_roundTrips() {
-		var cursor = new TransactionCursor(Instant.parse("2026-12-15T07:30:00.123456Z"), A);
-		assertThat(TransactionCursor.decode(cursor.encode())).isEqualTo(cursor);
+		var cursor = new InstantIdCursor(Instant.parse("2026-12-15T07:30:00.123456Z"), A);
+		assertThat(InstantIdCursor.decode(cursor.encode())).isEqualTo(cursor);
 		assertThat(cursor.encode()).doesNotContain("=", "+", "/");
 	}
 
 	@Test
 	void cursor_garbage_isA400() {
 		for (String bad : new String[] { "abc", "!!!", "bm8tYmFy", "MjAyNnxub3QtYS11dWlk" }) {
-			assertThatThrownBy(() -> TransactionCursor.decode(bad)).isInstanceOf(BadRequestException.class);
+			assertThatThrownBy(() -> InstantIdCursor.decode(bad)).isInstanceOf(BadRequestException.class);
 		}
 	}
 
